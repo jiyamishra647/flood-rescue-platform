@@ -1,0 +1,24 @@
+node_modules
+.next
+.env
+.postgres_data
+
+
+# Environment variables
+.env.*
+!.env.example
+
+# Next.js
+out/
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+
+# OS files
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*

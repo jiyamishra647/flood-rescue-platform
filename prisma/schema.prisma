@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EmergencyType {
+  TRAPPED
+  MEDICAL
+  EVACUATION
+  FOOD_WATER
+  OTHER
+}
+
+enum RequestStatus {
+  PENDING
+  VERIFIED
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  NEEDS_REVIEW
+}
+
+enum TeamType {
+  BOAT
+  AMBULANCE
+  RESCUE
+  SUPPLY
+}
+
+enum AssignmentStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum AllocationStatus {
+  SUGGESTED
+  CONFIRMED
+  REJECTED
+}
+
+enum TransactionType {
+  ALLOCATION
+  RESTOCK
+  ADJUSTMENT
+}
+
+model EmergencyRequest {
+  id                   String                @id @default(cuid())
+  citizenName          String
+  contactPhone         String
+  latitude             Float
+  longitude            Float
+  emergencyType        EmergencyType
+  peopleAffected       Int
+  immediateDanger      Boolean               @default(false)
+  medicalNeeded        Boolean               @default(false)
+  specialNeeds         Boolean               @default(false) // children, elderly, mobility limits
+  description          String                @default("")
+  status               RequestStatus         @default(PENDING)
+  isDemo               Boolean               @default(false)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  assignments          Assignment[]
+  resourceAllocation   ResourceAllocation?
+  resourceTransactions ResourceTransaction[]
+}
+
+model RescueTeam {
+  id           String       @id @default(cuid())
+  teamName     String
+  teamType     TeamType
+  latitude     Float
+  longitude    Float
+  capacity     Int
+  available    Boolean      @default(true)
+  isDemo       Boolean      @default(false)
+  updatedAt    DateTime     @updatedAt
+  assignments  Assignment[]
+}
+
+model Resource {
+  id                String                @id @default(cuid())
+  resourceName      String
+  resourceType      String
+  totalQuantity     Int
+  availableQuantity Int
+  isDemo            Boolean               @default(false)
+  updatedAt         DateTime              @updatedAt
+  transactions      ResourceTransaction[]
+}
+
+model Assignment {
+  id             String           @id @default(cuid())
+  requestId      String
+  teamId         String
+  status         AssignmentStatus @default(ACTIVE)
+  overrideReason String? // required when the operator departs from the suggestion
+  notes          String?
+  assignedAt     DateTime         @default(now())
+  request        EmergencyRequest @relation(fields: [requestId], references: [id])
+  team           RescueTeam       @relation(fields: [teamId], references: [id])
+
+  @@index([requestId])
+  @@index([teamId])
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model ResourceAllocation {
+  id              String           @id @default(cuid())
+  requestId       String           @unique
+  foodPacks       Int              @default(0)
+  drinkingWater   Int              @default(0)
+  medicalKits     Int              @default(0)
+  rescueBoats     Int              @default(0)
+  status          AllocationStatus @default(SUGGESTED)
+  fulfillment     String           @default("FULL") // FULL, PARTIAL, UNFULFILLED
+  hasShortage     Boolean          @default(false)
+  shortageDetails String?
+  isDeducted      Boolean          @default(false)
+  deductedAt      DateTime?
+  reviewedBy      String?
+  notes           String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  request         EmergencyRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+}
+
+model ResourceTransaction {
+  id              String            @id @default(cuid())
+  resourceId      String?
+  resourceName    String
+  resourceType    String            // FOOD, WATER, MEDICAL, BOAT
+  transactionType TransactionType   @default(ALLOCATION) // ALLOCATION, RESTOCK, ADJUSTMENT
+  quantityDelta   Int               // Negative for deductions, positive for restocking
+  previousBalance Int?
+  newBalance      Int?
+  requestId       String?
+  citizenName     String?
+  performedBy     String            @default("operator")
+  notes           String?
+  createdAt       DateTime          @default(now())
+  request         EmergencyRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  resource        Resource?         @relation(fields: [resourceId], references: [id], onDelete: SetNull)
+
+  @@index([resourceId])
+  @@index([requestId])
+  @@index([createdAt])
+  @@index([resourceType])
+  @@index([transactionType])
+}
