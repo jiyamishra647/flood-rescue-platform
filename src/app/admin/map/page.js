@@ -6,12 +6,22 @@ import { EmergencyMap } from "@/components/MapLoader";
 
 export const dynamic = "force-dynamic";
 
-export default async function MapPage() {
+export default async function MapPage({ searchParams }) {
+  const sp = await searchParams;
+  const focusRequestId = typeof sp?.requestId === "string" ? sp.requestId : null;
+  const parsedLat = sp?.lat !== undefined ? Number(sp.lat) : null;
+  const parsedLng = sp?.lng !== undefined ? Number(sp.lng) : null;
+  const focusCoords =
+    parsedLat !== null && parsedLng !== null && Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
+      ? [parsedLat, parsedLng]
+      : null;
+
   const [all, teams] = await Promise.all([listRequests(), prisma.rescueTeam.findMany()]);
   const activeRequests = all.filter((r) => r.status !== "RESOLVED");
   const { clusters, noise } = computeClusters(activeRequests);
   const requests = all.map((r) => ({
     id: r.id,
+    citizenName: r.citizenName,
     latitude: r.latitude,
     longitude: r.longitude,
     priority: r.priority,
@@ -74,6 +84,8 @@ export default async function MapPage() {
           clusters={clusters}
           teams={t}
           noiseIds={noise.map((r) => r.id)}
+          focusRequestId={focusRequestId}
+          focusCoords={focusCoords}
         />
       </div>
     </div>

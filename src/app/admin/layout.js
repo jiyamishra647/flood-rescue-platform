@@ -13,24 +13,8 @@ export default function AdminLayout({ children }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Operational Navigation Bar */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#E5E8DD] bg-[#F6F7F2]/90 px-4 md:px-8 backdrop-blur-md">
-          {/* Left: Operational Breadcrumb / Sector Tag */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 rounded-full border border-[#DCE1D3] bg-white/80 px-2.5 py-1 text-[11px] font-medium text-[#3D4337] shadow-2xs">
-              <span className="flex h-2 w-2 relative">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-600" />
-              </span>
-              <span className="font-mono text-[10px] tracking-wider uppercase text-[#1E3A2E] font-semibold">
-                Live Field Telemetry
-              </span>
-              <span className="text-[#C7CBB8]">|</span>
-              <span className="text-[11px] text-[#3D4337]">Sector 01 · Northern Basin</span>
-            </div>
-
-            <span className="hidden lg:inline-flex items-center gap-1 rounded border border-[#3E5A3F]/20 bg-[#3E5A3F]/10 px-2 py-0.5 text-[10px] font-mono font-medium text-[#1E3A2E]">
-              MONSOON INTEL v2.4
-            </span>
-          </div>
+          {/* Left spacer to preserve clean right alignment */}
+          <div className="flex items-center gap-3" />
 
           {/* Right: Quick actions, Live Time & Operator Identity */}
           <div className="flex items-center gap-3">
