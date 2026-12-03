@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PRIORITY_STYLE, TYPE_LABEL, timeAgo } from "@/lib/utils";
 
 export default function ResourceAllocationReview({ requests = [], inventory = {} }) {
   const router = useRouter();
   const [currentInventory, setCurrentInventory] = useState(inventory);
+
+  useEffect(() => {
+    setCurrentInventory(inventory);
+  }, [inventory]);
   const [formState, setFormState] = useState({});
   const [loadingMap, setLoadingMap] = useState({});
   const [errorMap, setErrorMap] = useState({});

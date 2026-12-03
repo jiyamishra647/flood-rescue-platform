@@ -29,3 +29,120 @@ export async function POST(req) {
     return NextResponse.json({ error: e.message }, { status: 409 });
   }
 }
+
+// Manage an active dispatch: confirm en route, complete, cancel, or reassign atomically.
+export async function PATCH(req) {
+  const { assignmentId, action, newTeamId, overrideReason, notes, requestStatus } = await req.json().catch(() => ({}));
+  if (!assignmentId || !action) {
+    return NextResponse.json({ error: "assignmentId and action are required." }, { status: 400 });
+  }
+
+  try {
+    if (action === "REASSIGN") {
+      if (!newTeamId) {
+        return NextResponse.json({ error: "newTeamId is required for reassignment." }, { status: 400 });
+      }
+      const nextAssignment = await prisma.$transaction(async (tx) => {
+        const current = await tx.assignment.findUnique({ where: { id: assignmentId } });
+        if (!current || current.status !== "ACTIVE") {
+          throw new Error("Only active dispatches can be reassigned.");
+        }
+        if (current.teamId === newTeamId) {
+          throw new Error("Please select a different team to reassign.");
+        }
+
+        const claimed = await tx.rescueTeam.updateMany({
+          where: { id: newTeamId, available: true },
+          data: { available: false },
+        });
+        if (claimed.count !== 1) {
+          throw new Error("Selected rescue team is no longer available.");
+        }
+
+        await tx.rescueTeam.update({
+          where: { id: current.teamId },
+          data: { available: true },
+        });
+
+        await tx.assignment.update({
+          where: { id: current.id },
+          data: {
+            status: "CANCELLED",
+            notes: notes?.slice(0, 500) || "Reassigned to another rescue team",
+          },
+        });
+
+        return tx.assignment.create({
+          data: {
+            requestId: current.requestId,
+            teamId: newTeamId,
+            status: "ACTIVE",
+            overrideReason: overrideReason?.slice(0, 500) || null,
+            notes: notes?.slice(0, 500) || "Reassigned from previous unit",
+          },
+        });
+      });
+
+      return NextResponse.json(nextAssignment);
+    }
+
+    if (action === "UPDATE_STATUS") {
+      if (!["IN_PROGRESS", "RESOLVED", "CANCELLED"].includes(requestStatus)) {
+        return NextResponse.json({ error: "Invalid dispatch status update." }, { status: 400 });
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const current = await tx.assignment.findUnique({ where: { id: assignmentId } });
+        if (!current || current.status !== "ACTIVE") {
+          throw new Error("Only active dispatches can be updated.");
+        }
+
+        if (requestStatus === "IN_PROGRESS") {
+          await tx.emergencyRequest.update({
+            where: { id: current.requestId },
+            data: { status: "IN_PROGRESS" },
+          });
+          return tx.assignment.findUnique({ where: { id: assignmentId } });
+        }
+
+        if (requestStatus === "RESOLVED") {
+          await tx.emergencyRequest.update({
+            where: { id: current.requestId },
+            data: { status: "RESOLVED" },
+          });
+          await tx.rescueTeam.update({
+            where: { id: current.teamId },
+            data: { available: true },
+          });
+          return tx.assignment.update({
+            where: { id: assignmentId },
+            data: { status: "COMPLETED" },
+          });
+        }
+
+        // CANCELLED dispatch returns request to VERIFIED and frees the team
+        await tx.emergencyRequest.update({
+          where: { id: current.requestId },
+          data: { status: "VERIFIED" },
+        });
+        await tx.rescueTeam.update({
+          where: { id: current.teamId },
+          data: { available: true },
+        });
+        return tx.assignment.update({
+          where: { id: assignmentId },
+          data: {
+            status: "CANCELLED",
+            notes: notes?.slice(0, 500) || "Dispatch cancelled by operator",
+          },
+        });
+      });
+
+      return NextResponse.json(updated);
+    }
+
+    return NextResponse.json({ error: "Unsupported action." }, { status: 400 });
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 409 });
+  }
+}

@@ -3,17 +3,18 @@ import { prisma } from "@/lib/prisma";
 import { listRequests } from "@/services/requestService";
 import { suggestAssignments } from "@/algorithms/allocation";
 import SuggestionList from "@/components/SuggestionList";
-import { STATUS_LABEL, TYPE_LABEL, timeAgo } from "@/lib/utils";
+import FleetStatusPanel from "@/components/FleetStatusPanel";
+import DispatchTrackerTable from "@/components/DispatchTrackerTable";
 
 export const dynamic = "force-dynamic";
 
-export default async function Assignments() {
+export default async function TeamDispatchPage() {
   const [all, teams, assignments] = await Promise.all([
     listRequests(),
     prisma.rescueTeam.findMany({ orderBy: { teamName: "asc" } }),
     prisma.assignment.findMany({
       orderBy: { assignedAt: "desc" },
-      take: 20,
+      take: 25,
       include: { team: true, request: true },
     }),
   ]);
@@ -32,6 +33,32 @@ export default async function Assignments() {
     };
   });
 
+  const activeByTeamId = new Map();
+  for (const a of assignments) {
+    if (a.status === "ACTIVE" && !activeByTeamId.has(a.teamId)) {
+      activeByTeamId.set(a.teamId, {
+        assignmentId: a.id,
+        citizenName: a.request.citizenName,
+        emergencyType: a.request.emergencyType,
+        requestStatus: a.request.status,
+      });
+    }
+  }
+
+  const fleetTeams = teams.map((t) => {
+    const active = activeByTeamId.get(t.id) || null;
+    const state = t.available ? "AVAILABLE" : active ? "ASSIGNED" : "BUSY";
+    return {
+      id: t.id,
+      teamName: t.teamName,
+      teamType: t.teamType,
+      capacity: t.capacity,
+      available: t.available,
+      state,
+      activeAssignment: active,
+    };
+  });
+
   const freeTeams = teams
     .filter((t) => t.available)
     .map((t) => ({
@@ -41,6 +68,23 @@ export default async function Assignments() {
       capacity: t.capacity,
     }));
 
+  const serializedAssignments = assignments.map((a) => ({
+    id: a.id,
+    status: a.status,
+    assignedAt: a.assignedAt.toISOString(),
+    overrideReason: a.overrideReason,
+    notes: a.notes,
+    teamId: a.teamId,
+    teamName: a.team.teamName,
+    teamType: a.team.teamType,
+    teamCapacity: a.team.capacity,
+    requestId: a.requestId,
+    citizenName: a.request.citizenName,
+    emergencyType: a.request.emergencyType,
+    peopleAffected: a.request.peopleAffected,
+    requestStatus: a.request.status,
+  }));
+
   const pending = all.filter((r) => r.status === "PENDING").length;
 
   return (
@@ -48,9 +92,9 @@ export default async function Assignments() {
       {/* Header */}
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E8DD] pb-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F1F17]">Rescue Strike Team Dispatch</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F1F17]">Team Dispatch</h1>
           <p className="text-xs text-[#6B7F67] mt-0.5">
-            Algorithmic responder matching based on vehicle payload capacity, terrain access, and distance
+            Monitor available, busy, and assigned rescue teams, run algorithmic matching, and track active dispatches
           </p>
         </div>
         {pending > 0 && (
@@ -63,11 +107,14 @@ export default async function Assignments() {
         )}
       </header>
 
-      {/* Suggested Strike Teams Section */}
+      {/* 1. Rescue Fleet Status (Available, Busy, Assigned) */}
+      <FleetStatusPanel teams={fleetTeams} />
+
+      {/* 2. Algorithmic Dispatch Suggestions */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-bold text-[#0F1F17] uppercase tracking-wider flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-[#3E5A3F]"></span>
+            <span className="h-2 w-2 rounded-full bg-[#3E5A3F]" />
             Algorithmic Dispatch Suggestions
           </h2>
           <span className="text-[11px] font-mono text-[#6B7F67]">
@@ -77,68 +124,8 @@ export default async function Assignments() {
         <SuggestionList rows={rows} teams={freeTeams} />
       </section>
 
-      {/* Recent Assignments Table */}
-      <section className="space-y-3 pt-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-bold text-[#0F1F17] uppercase tracking-wider flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-[#1E3A2E]"></span>
-            Active & Recent Field Deployments
-          </h2>
-          <span className="text-[11px] font-mono text-[#6B7F67]">
-            {assignments.length} total deployments
-          </span>
-        </div>
-        <div className="overflow-x-auto rounded-xl border border-[#E5E8DD] bg-white shadow-2xs">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#E5E8DD] bg-[#FAFBF8] text-[11px] font-semibold text-[#6B7F67] uppercase tracking-wider">
-              <tr>
-                <th className="px-3.5 py-3">Assigned</th>
-                <th className="px-3.5 py-3">Rescue Strike Team</th>
-                <th className="px-3.5 py-3">Distress Need</th>
-                <th className="px-3.5 py-3">People</th>
-                <th className="px-3.5 py-3">Deployment Status</th>
-                <th className="px-3.5 py-3">Override / Dispatch Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#F6F7F2]">
-              {assignments.map((a) => (
-                <tr key={a.id} className="hover:bg-[#FAFBF8] transition-colors">
-                  <td className="px-3.5 py-3 font-mono text-[#6B7F67] whitespace-nowrap">
-                    {timeAgo(a.assignedAt)}
-                  </td>
-                  <td className="px-3.5 py-3 font-semibold text-[#0F1F17]">
-                    {a.team.teamName}
-                    <span className="ml-1.5 text-[11px] font-normal text-[#6B7F67] font-mono">
-                      ({a.team.teamType}, cap. {a.team.capacity})
-                    </span>
-                  </td>
-                  <td className="px-3.5 py-3 font-medium text-[#3D4337]">
-                    {TYPE_LABEL[a.request.emergencyType]}
-                  </td>
-                  <td className="px-3.5 py-3 font-mono font-bold text-[#0F1F17]">
-                    {a.request.peopleAffected}
-                  </td>
-                  <td className="px-3.5 py-3">
-                    <span className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-[#EAF1EC] text-[#1E3A2E] border border-[#3E5A3F]/20">
-                      {STATUS_LABEL[a.request.status]}
-                    </span>
-                  </td>
-                  <td className="px-3.5 py-3 text-[#3D4337] italic">
-                    {a.overrideReason || <span className="text-[#DCE1D3] not-italic">—</span>}
-                  </td>
-                </tr>
-              ))}
-              {!assignments.length && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-[#6B7F67]">
-                    No field assignments have been confirmed yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      {/* 3. Active & Recent Dispatches with Reassign & Status Tracking */}
+      <DispatchTrackerTable assignments={serializedAssignments} availableTeams={freeTeams} />
     </div>
   );
 }

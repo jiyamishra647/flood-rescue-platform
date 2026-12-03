@@ -2,11 +2,12 @@ import { prisma } from "@/lib/prisma";
 import { listRequests } from "@/services/requestService";
 import { mapInventory, calculateSupplyAllocation } from "@/algorithms/supplyAllocation";
 import ResourceAllocationReview from "@/components/ResourceAllocationReview";
+import WarehouseInventoryPanel from "@/components/WarehouseInventoryPanel";
 import { TYPE_LABEL, timeAgo } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export default async function Allocations() {
+export default async function ResourceManagementPage() {
   const [allRequests, resources, allocations] = await Promise.all([
     listRequests(),
     prisma.resource.findMany({ orderBy: { resourceName: "asc" } }),
@@ -28,6 +29,29 @@ export default async function Allocations() {
     };
   });
 
+  // Sum unallocated verified demand across the queue for shortage visibility
+  const queueDemand = evaluatedRequests
+    .filter((r) => r.resourceAllocation?.status !== "CONFIRMED")
+    .reduce(
+      (acc, r) => {
+        const reqd = r.allocationEvaluation?.required || {};
+        acc.drinkingWater += reqd.drinkingWater || 0;
+        acc.foodPacks += reqd.foodPacks || 0;
+        acc.medicalKits += reqd.medicalKits || 0;
+        acc.rescueBoats += reqd.rescueBoats || 0;
+        return acc;
+      },
+      { drinkingWater: 0, foodPacks: 0, medicalKits: 0, rescueBoats: 0 }
+    );
+
+  const serializedResources = resources.map((r) => ({
+    id: r.id,
+    resourceName: r.resourceName,
+    resourceType: r.resourceType,
+    totalQuantity: r.totalQuantity,
+    availableQuantity: r.availableQuantity,
+  }));
+
   const confirmedCount = allocations.filter((a) => a.status === "CONFIRMED").length;
   const rejectedCount = allocations.filter((a) => a.status === "REJECTED").length;
   const shortageCount = evaluatedRequests.filter((r) => r.allocationEvaluation.hasShortage).length;
@@ -37,10 +61,10 @@ export default async function Allocations() {
       {/* Header */}
       <header className="border-b border-[#E5E8DD] pb-3">
         <h1 className="text-2xl font-bold tracking-tight text-[#0F1F17]">
-          Relief Supply Allocation
+          Resource Management
         </h1>
         <p className="text-xs text-[#6B7F67] mt-0.5">
-          Triage, verify inventory headroom, and authorize relief supplies (water, food, medical kits, rescue boats)
+          Manage warehouse inventory levels, restock supplies, and allocate relief resources for verified requests
         </p>
       </header>
 
@@ -48,7 +72,7 @@ export default async function Allocations() {
       <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
         <div className="rounded-xl border border-[#E5E8DD] bg-white p-4 shadow-2xs">
           <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7F67]">
-            Eligible Queue
+            Allocation Queue
           </span>
           <dd className="mt-1.5 text-2xl font-black text-[#0F1F17]">
             {verifiedRequests.length}
@@ -87,59 +111,15 @@ export default async function Allocations() {
         </div>
       </div>
 
-      {/* Live Warehouse Inventory Strip */}
-      <div className="rounded-xl border border-[#E5E8DD] bg-white p-4 shadow-2xs">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-bold text-[#0F1F17] uppercase tracking-wider flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-emerald-500"></span>
-            Live Warehouse Inventory Headroom
-          </span>
-          <span className="text-[11px] text-[#6B7F67] font-mono">
-            Auto-deducted atomically upon confirmation
-          </span>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="rounded-lg bg-[#FAFBF8] border border-[#E5E8DD] p-2.5">
-            <div className="text-[#3D4337] font-medium flex items-center gap-1.5">
-              <span>💧</span> Drinking Water
-            </div>
-            <div className="text-base font-bold font-mono text-[#0F1F17] mt-1">
-              {inventory.drinkingWater} <span className="text-[11px] font-normal text-[#6B7F67]">Liters</span>
-            </div>
-          </div>
-          <div className="rounded-lg bg-[#FAFBF8] border border-[#E5E8DD] p-2.5">
-            <div className="text-[#3D4337] font-medium flex items-center gap-1.5">
-              <span>🥫</span> Food Packs
-            </div>
-            <div className="text-base font-bold font-mono text-[#0F1F17] mt-1">
-              {inventory.foodPacks} <span className="text-[11px] font-normal text-[#6B7F67]">packs</span>
-            </div>
-          </div>
-          <div className="rounded-lg bg-[#FAFBF8] border border-[#E5E8DD] p-2.5">
-            <div className="text-[#3D4337] font-medium flex items-center gap-1.5">
-              <span>🩹</span> Medical Kits
-            </div>
-            <div className="text-base font-bold font-mono text-[#0F1F17] mt-1">
-              {inventory.medicalKits} <span className="text-[11px] font-normal text-[#6B7F67]">kits</span>
-            </div>
-          </div>
-          <div className="rounded-lg bg-[#FAFBF8] border border-[#E5E8DD] p-2.5">
-            <div className="text-[#3D4337] font-medium flex items-center gap-1.5">
-              <span>🚤</span> Rescue Boats
-            </div>
-            <div className="text-base font-bold font-mono text-[#0F1F17] mt-1">
-              {inventory.rescueBoats} <span className="text-[11px] font-normal text-[#6B7F67]">boats</span>
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* Warehouse Inventory Levels, Shortages & Restocking */}
+      <WarehouseInventoryPanel resources={serializedResources} queueDemand={queueDemand} />
 
-      {/* Review & Triage Section */}
+      {/* Review & Allocation Queue */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-bold text-[#0F1F17] uppercase tracking-wider flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-[#3E5A3F]"></span>
-            Supply Triage & Authorization
+            <span className="h-2 w-2 rounded-full bg-[#3E5A3F]" />
+            Verified Supply Allocation Queue
           </h2>
           <span className="text-[11px] font-mono text-[#6B7F67]">
             {verifiedRequests.length} verified requests
@@ -149,13 +129,13 @@ export default async function Allocations() {
         <ResourceAllocationReview requests={evaluatedRequests} inventory={inventory} />
       </section>
 
-      {/* Confirmed Allocations Table */}
+      {/* Recent Allocations Audit Table */}
       {allocations.length > 0 && (
         <section className="space-y-3 pt-3">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold text-[#0F1F17] uppercase tracking-wider flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-[#1E3A2E]"></span>
-              Recent Allocation Decisions & Audit Trail
+              <span className="h-2 w-2 rounded-full bg-[#1E3A2E]" />
+              Recent Allocation Decisions
             </h2>
             <span className="text-[11px] font-mono text-[#6B7F67]">
               {allocations.length} total recorded

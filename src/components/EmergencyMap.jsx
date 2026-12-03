@@ -5,13 +5,13 @@ import { MapContainer, TileLayer, CircleMarker, Circle, Popup, Tooltip, useMap }
 import "leaflet/dist/leaflet.css";
 import { PRIORITY_STYLE, STATUS_LABEL, TYPE_LABEL, MAP_DEFAULT } from "@/lib/utils";
 
-function FocusController({ targetCoords }) {
+function FocusController({ targetCoords, zoom = 15 }) {
   const map = useMap();
   useEffect(() => {
     if (targetCoords && Number.isFinite(targetCoords[0]) && Number.isFinite(targetCoords[1])) {
-      map.setView(targetCoords, 15, { animate: true });
+      map.setView(targetCoords, zoom, { animate: true });
     }
-  }, [targetCoords, map]);
+  }, [targetCoords, zoom, map]);
   return null;
 }
 
@@ -27,6 +27,10 @@ export default function EmergencyMap({
   noiseIds = [],
   focusRequestId = null,
   focusCoords = null,
+  selectedClusterId = null,
+  onSelectCluster = null,
+  clearFocusHref = "/admin/map",
+  onClearFocus = null,
 }) {
   const [hidden, setHidden] = useState(new Set());
   const focusedMarkerRef = useRef(null);
@@ -38,11 +42,22 @@ export default function EmergencyMap({
     [focusRequestId, requests]
   );
 
+  const selectedCluster = useMemo(
+    () => (selectedClusterId ? clusters.find((c) => c.id === selectedClusterId) || null : null),
+    [selectedClusterId, clusters]
+  );
+
   const targetCoords = useMemo(() => {
     if (focusedRequest) return [focusedRequest.latitude, focusedRequest.longitude];
     if (focusCoords && focusCoords.length === 2) return focusCoords;
     return null;
   }, [focusedRequest, focusCoords]);
+
+  const cameraCoords = useMemo(() => {
+    if (targetCoords) return { coords: targetCoords, zoom: 15 };
+    if (selectedCluster) return { coords: [selectedCluster.center.lat, selectedCluster.center.lng], zoom: 13 };
+    return null;
+  }, [targetCoords, selectedCluster]);
 
   useEffect(() => {
     if (focusedRequest && focusedMarkerRef.current) {
@@ -92,10 +107,10 @@ export default function EmergencyMap({
           ))}
           <span className="text-[#DCE1D3]">|</span>
           <span className="flex items-center gap-1.5 text-[#3D4337]">
-            <span className="inline-block h-2.5 w-2.5 border-2 border-[#0F1F17] bg-white rounded-xs" aria-hidden /> Rescue Units ({teams.length})
+            <span className="inline-block h-2.5 w-2.5 border-2 border-[#0F1F17] bg-white rounded-xs" aria-hidden /> Rescue Teams ({teams.length})
           </span>
           <span className="flex items-center gap-1.5 text-[#3D4337]">
-            <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-[#1E3A2E] bg-[#1E3A2E]/20" aria-hidden /> Hotspot Sector ({clusters.length})
+            <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-[#1E3A2E] bg-[#1E3A2E]/20" aria-hidden /> Hotspots ({clusters.length})
           </span>
         </div>
 
@@ -103,9 +118,19 @@ export default function EmergencyMap({
           {focusedRequest && (
             <span className="inline-flex items-center gap-2 rounded-full border border-[#E05A3A]/40 bg-[#FDF0EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#E05A3A]">
               <span>Focused: {focusedRequest.citizenName || focusedRequest.id}</span>
-              <Link href="/admin/map" className="text-[#0F1F17] underline hover:no-underline">
-                Clear
-              </Link>
+              {onClearFocus ? (
+                <button
+                  type="button"
+                  onClick={onClearFocus}
+                  className="text-[#0F1F17] underline hover:no-underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              ) : (
+                <Link href={clearFocusHref} className="text-[#0F1F17] underline hover:no-underline">
+                  Clear
+                </Link>
+              )}
             </span>
           )}
           <span className="text-[11px] font-mono text-[#6B7F67]">
@@ -116,7 +141,7 @@ export default function EmergencyMap({
 
       {/* Leaflet Map */}
       <MapContainer center={center} zoom={targetCoords ? 15 : 11} className="min-h-0 flex-1 z-0" scrollWheelZoom>
-        <FocusController targetCoords={targetCoords} />
+        <FocusController targetCoords={cameraCoords?.coords} zoom={cameraCoords?.zoom || 15} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -128,18 +153,34 @@ export default function EmergencyMap({
             pathOptions={{ color: "#E05A3A", weight: 2.5, dashArray: "5 5", fillColor: "#E05A3A", fillOpacity: 0.16 }}
           />
         )}
-        {clusters.map((c) => (
-          <Circle
-            key={c.id}
-            center={[c.center.lat, c.center.lng]}
-            radius={Math.max(c.radiusKm, 0.2) * 1000 + 150}
-            pathOptions={{ color: "#1E3A2E", dashArray: "6 6", weight: 2, fillOpacity: 0.12 }}
-          >
-            <Tooltip direction="top" sticky>
-              Sector {c.id}: {c.count} distress calls, {c.people} people
-            </Tooltip>
-          </Circle>
-        ))}
+        {clusters.map((c) => {
+          const isSelected = selectedClusterId === c.id;
+          return (
+            <Circle
+              key={c.id}
+              center={[c.center.lat, c.center.lng]}
+              radius={Math.max(c.radiusKm, 0.2) * 1000 + 150}
+              pathOptions={{
+                color: isSelected ? "#E05A3A" : "#1E3A2E",
+                dashArray: isSelected ? undefined : "6 6",
+                weight: isSelected ? 3 : 2,
+                fillColor: isSelected ? "#E05A3A" : "#1E3A2E",
+                fillOpacity: isSelected ? 0.18 : 0.11,
+              }}
+              eventHandlers={
+                onSelectCluster
+                  ? {
+                      click: () => onSelectCluster(c.id),
+                    }
+                  : undefined
+              }
+            >
+              <Tooltip direction="top" sticky>
+                Sector {c.id}: {c.count} calls, {c.people} people{onSelectCluster ? " (click to inspect)" : ""}
+              </Tooltip>
+            </Circle>
+          );
+        })}
         {shown.map((r) => {
           const resolved = r.status === "RESOLVED";
           const isFocused = focusedRequest?.id === r.id;
@@ -193,18 +234,25 @@ export default function EmergencyMap({
             key={t.id}
             center={[t.latitude, t.longitude]}
             radius={8}
-            pathOptions={{ color: "#0F1F17", weight: 3, fillColor: "#fff", fillOpacity: 1 }}
+            pathOptions={{
+              color: t.available ? "#0F1F17" : "#C2673B",
+              weight: 3,
+              fillColor: t.available ? "#fff" : "#FFF3ED",
+              fillOpacity: 1,
+            }}
           >
-            <Tooltip>{t.teamName}</Tooltip>
+            <Tooltip>
+              {t.teamName} ({t.available ? "Available" : "Assigned / Busy"})
+            </Tooltip>
             <Popup>
               <div className="text-xs p-0.5">
                 <div className="font-bold text-[#0F1F17]">{t.teamName}</div>
-                <div className="text-[#3D4337] mt-0.5">{t.teamType} · Payload Capacity: {t.capacity}</div>
+                <div className="text-[#3D4337] mt-0.5">{t.teamType} · Capacity: {t.capacity}</div>
                 <div className="mt-1 font-semibold text-[11px]">
                   {t.available ? (
-                    <span className="text-[#1E3A2E]">Ready for Deployment</span>
+                    <span className="text-[#1E3A2E]">Available for Dispatch</span>
                   ) : (
-                    <span className="text-amber-700">Currently Deployed</span>
+                    <span className="text-[#C2673B]">Assigned / Busy</span>
                   )}
                 </div>
               </div>
